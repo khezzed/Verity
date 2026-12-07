@@ -64,9 +64,11 @@ def _deploy(client, path: pathlib.Path, args: list, label: str, records: list[di
     lr = (cd.get("leader_receipt") or [{}])[0]
     if not addr or str(lr.get("execution_result")) != "SUCCESS":
         raise RuntimeError(f"Deploy failed for {label}: {rcpt}")
-    code_resp = requests.post(
-        ENDPOINT, json={"jsonrpc": "2.0", "id": 1, "method": "gen_getContractCode", "params": [addr]}, timeout=20
-    ).json()
+    code_resp = _retry(
+        lambda: requests.post(
+            ENDPOINT, json={"jsonrpc": "2.0", "id": 1, "method": "gen_getContractCode", "params": [addr]}, timeout=20
+        ).json()
+    )
     onchain = base64.b64decode(code_resp["result"])
     if onchain != raw:
         raise RuntimeError(f"Parity mismatch for {path}")

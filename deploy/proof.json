@@ -1583,5 +1583,67 @@
       },
       "stderr": ""
     }
+  },
+  "v2_inconclusive_exhaustion_fix": {
+    "generated_at_utc": "2026-12-07T20:32:20.341162+00:00",
+    "deployed_commit_sha": "b1a164462e708596887bf6d9c4620cae8193958e",
+    "judge_address": "0x300a826e54b3d208F6389bF2e54c1C707522C7dd",
+    "vault_address": "0x2ac524fdBCb00d10D6865e027bd6B8A019ca31cb",
+    "code_parity": {
+      "judge": {
+        "file": "contracts/verity_citation_judge.py",
+        "address": "0x300a826e54b3d208F6389bF2e54c1C707522C7dd",
+        "bytes": 21877,
+        "onchain_sha256": "efa9738bec08a1a957466f2ab82cf0250cb277c379a16ea62de15215ce4c2ed1",
+        "exact_match": true
+      },
+      "vault": {
+        "file": "contracts/verity_audit_vault.py",
+        "address": "0x2ac524fdBCb00d10D6865e027bd6B8A019ca31cb",
+        "bytes": 43434,
+        "onchain_sha256": "4d51471b6c1e53c47f4a9071cfdee714ac2781656012ca1b832912f93e447bde",
+        "exact_match": true
+      }
+    },
+    "transactions": [
+      {
+        "label": "deploy_verity_judge_v2",
+        "tx_hash": "0xb5655ab215d49d58803865124a040d51a03beefdc91e49212a61241392f89346",
+        "explorer_url": "https://explorer-studio.genlayer.com/transactions/0xb5655ab215d49d58803865124a040d51a03beefdc91e49212a61241392f89346",
+        "contract_address": "0x300a826e54b3d208F6389bF2e54c1C707522C7dd",
+        "votes": {
+          "0x22Eda431B7fBC1216baE3b077a78c973a8719c58": "agree",
+          "0x534af64FFB6796Bc69aBf4C26c50788F1fFAfe56": "agree",
+          "0x62718FbDf0509A398aA525C152D60c1F7A9d33D3": "agree",
+          "0x6DC61b906F74F44612c5545b0b79486133B3556d": "idle",
+          "0xe358f855C96d8E7243836cf986eb037175B9467e": "idle"
+        }
+      },
+      {
+        "label": "deploy_verity_vault_v2",
+        "tx_hash": "0x50fa6e853e630ac0aa742f0b64e384c6ddfc8a663e5799e23dc737660ab470be",
+        "explorer_url": "https://explorer-studio.genlayer.com/transactions/0x50fa6e853e630ac0aa742f0b64e384c6ddfc8a663e5799e23dc737660ab470be",
+        "contract_address": "0x2ac524fdBCb00d10D6865e027bd6B8A019ca31cb",
+        "votes": {
+          "0x5744305308D62592B7De585e1999c4Ea51E03C29": "idle",
+          "0x62718FbDf0509A398aA525C152D60c1F7A9d33D3": "agree",
+          "0xBE58b43DF1d991e054F743Cc5571dD7029F3B888": "idle",
+          "0xe358f855C96d8E7243836cf986eb037175B9467e": "agree",
+          "0xee46B9Dc4c860149B1d140840284e5374854e746": "agree"
+        }
+      },
+      {
+        "label": "wire_judge_bind_vault",
+        "tx_hash": "0x2192f6dd6b01d501cc21171f799e6912f7c2a40441f17f745e061df32d6164be",
+        "explorer_url": "https://explorer-studio.genlayer.com/transactions/0x2192f6dd6b01d501cc21171f799e6912f7c2a40441f17f745e061df32d6164be",
+        "votes": {
+          "0x22Eda431B7fBC1216baE3b077a78c973a8719c58": "agree",
+          "0x23A15A452F19D1B616276fedC5B8B51d69082959": "agree",
+          "0x6fe9DE3d0adc76D6416A13CD8107aaE49A3CF98F": "idle",
+          "0x88E148Da14d45c5a5DD2DB25E776eBCBCe0Df539": "idle",
+          "0xE74a9088aD4d6dBf3C8cABcC0B91072d2a8c8afa": "agree"
+        }
+      }
+    ]
   }
 }
