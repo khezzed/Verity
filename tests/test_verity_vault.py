@@ -308,3 +308,111 @@ def test_all_deadline_fallbacks_prevent_locked_funds(harness):
     assert vault.get_account_balances(PUBLISHER)["refundable_wei"] == 120  # 20 + 100
     assert vault.get_account_balances(AUDITOR)["refundable_wei"] == 95     # 45 + 50
     assert vault.get_protocol_info()["conservation_ok"] is True
+
+
+def _open_revealed_audit(harness, vault, corpus_num: int, audit_num: int, bond: int, stake: int, base_ts: int):
+    harness.set_ctx(sender=PUBLISHER, value=bond, timestamp=base_ts)
+    vault.submit_corpus(
+        f"Inconclusive Corpus {corpus_num}",
+        "Objective written text check rule.",
+        "STANDARD_90",
+        _sample_entries(4),
+        u256(600),
+        u256(120),
+        u256(600),
+    )
+    harness.set_ctx(sender=JUDGE_ADDR, value=0, timestamp=base_ts + 5)
+    vault.on_standard_vetted(u256(corpus_num), "ACCEPTED", "OBJECTIVE_STANDARD")
+
+    salt = f"salt-inconclusive-{audit_num}"
+    harness.set_ctx(sender=AUDITOR, value=stake, timestamp=base_ts + 10)
+    vault.commit_audit(u256(corpus_num), hashlib.sha256(salt.encode()).hexdigest())
+    harness.set_ctx(sender=AUDITOR, value=0, timestamp=base_ts + 15)
+    vault.reveal_audit_seed(u256(corpus_num), salt)
+    return json.loads(vault.get_audit(u256(audit_num)))["sample_order"]
+
+
+def test_exhaustion_without_crossing_bounds_is_inconclusive_and_refunds_both_parties(harness):
+    """
+    Regression coverage for all three exhaustion scenarios without crossing either SPRT bound:
+    1. All INSUFFICIENT_EVIDENCE verdicts across all 4 entries
+    2. Exhausted transient FETCH_ERROR retries (2 FETCH_ERRORs per entry -> advances all 4 entries)
+    3. Mixed verdicts (3 SUPPORTED + 1 CONTRADICTED: LLR = 3*(-587787) + 1609438 = -153923,
+       strictly inside (-2197225, +2197225))
+    Each must settle as SETTLED_INCONCLUSIVE / AUDIT_INCONCLUSIVE and return each party its own deposit.
+    """
+    _, vault = _deploy_vault(harness)
+
+    # Case 1: All INSUFFICIENT_EVIDENCE (non-transient fetch OK, ambiguous verdict)
+    order1 = _open_revealed_audit(harness, vault, corpus_num=1, audit_num=1, bond=100, stake=60, base_ts=1_760_000_000)
+    for idx_pos, entry_idx in enumerate(order1):
+        seq = idx_pos + 1
+        harness.set_ctx(sender=AUDITOR, value=0, timestamp=1_760_000_020 + seq * 10)
+        vault.step_audit_sample(u256(1))
+        harness.set_ctx(sender=JUDGE_ADDR, value=0, timestamp=1_760_000_025 + seq * 10)
+        res = vault.on_sample_judged(u256(1), u256(seq), u256(entry_idx), "OK", "a" * 64, "INSUFFICIENT_EVIDENCE", "")
+        if idx_pos < 3:
+            assert res.startswith("CONTINUE:")
+        else:
+            assert res == "SETTLED:INCONCLUSIVE_EXHAUSTED:LLR=0"
+
+    a1 = json.loads(vault.get_audit(u256(1)))
+    c1 = json.loads(vault.get_corpus(u256(1)))
+    assert a1["status"] == "SETTLED_INCONCLUSIVE"
+    assert a1["terminal_decision"] == "INCONCLUSIVE_EXHAUSTED"
+    assert c1["status"] == "AUDIT_INCONCLUSIVE"
+    assert c1["active_audit_id"] == 0
+    assert vault.get_account_balances(PUBLISHER) == {"claimable_wei": 0, "refundable_wei": 100}
+    assert vault.get_account_balances(AUDITOR) == {"claimable_wei": 0, "refundable_wei": 60}
+    assert vault.get_protocol_info()["conservation_ok"] is True
+
+    # Case 2: Exhausted transient FETCH_ERROR retries (each entry hits FETCH_ERROR twice)
+    order2 = _open_revealed_audit(harness, vault, corpus_num=2, audit_num=2, bond=120, stake=70, base_ts=1_760_010_000)
+    seq = 0
+    for idx_pos, entry_idx in enumerate(order2):
+        for attempt in range(2):  # 1 retry + 1 final failure advances cursor
+            seq += 1
+            harness.set_ctx(sender=AUDITOR, value=0, timestamp=1_760_010_020 + seq * 5)
+            vault.step_audit_sample(u256(2))
+            harness.set_ctx(sender=JUDGE_ADDR, value=0, timestamp=1_760_010_022 + seq * 5)
+            res = vault.on_sample_judged(
+                u256(2), u256(seq), u256(entry_idx), "FETCH_ERROR", "", "INSUFFICIENT_EVIDENCE", ""
+            )
+            if idx_pos == 3 and attempt == 1:
+                assert res == "SETTLED:INCONCLUSIVE_EXHAUSTED:LLR=0"
+            else:
+                assert res.startswith("CONTINUE:")
+
+    a2 = json.loads(vault.get_audit(u256(2)))
+    c2 = json.loads(vault.get_corpus(u256(2)))
+    assert a2["status"] == "SETTLED_INCONCLUSIVE"
+    assert a2["terminal_decision"] == "INCONCLUSIVE_EXHAUSTED"
+    assert c2["status"] == "AUDIT_INCONCLUSIVE"
+    assert vault.get_account_balances(PUBLISHER) == {"claimable_wei": 0, "refundable_wei": 220}  # 100 + 120
+    assert vault.get_account_balances(AUDITOR) == {"claimable_wei": 0, "refundable_wei": 130}    # 60 + 70
+    assert vault.get_protocol_info()["conservation_ok"] is True
+
+    # Case 3: Mixed verdicts that never cross either bound (3 SUPPORTED + 1 UNSUPPORTED -> LLR = -153923)
+    order3 = _open_revealed_audit(harness, vault, corpus_num=3, audit_num=3, bond=140, stake=80, base_ts=1_760_020_000)
+    verdicts = ["SUPPORTED", "UNSUPPORTED", "SUPPORTED", "SUPPORTED"]
+    for idx_pos, (entry_idx, v) in enumerate(zip(order3, verdicts)):
+        seq = idx_pos + 1
+        harness.set_ctx(sender=AUDITOR, value=0, timestamp=1_760_020_020 + seq * 10)
+        vault.step_audit_sample(u256(3))
+        harness.set_ctx(sender=JUDGE_ADDR, value=0, timestamp=1_760_020_025 + seq * 10)
+        res = vault.on_sample_judged(
+            u256(3), u256(seq), u256(entry_idx), "OK", "b" * 64, v, "Quote." if v == "SUPPORTED" else ""
+        )
+        if idx_pos < 3:
+            assert res.startswith("CONTINUE:")
+        else:
+            assert res == "SETTLED:INCONCLUSIVE_EXHAUSTED:LLR=-153923"
+
+    a3 = json.loads(vault.get_audit(u256(3)))
+    c3 = json.loads(vault.get_corpus(u256(3)))
+    assert a3["status"] == "SETTLED_INCONCLUSIVE"
+    assert a3["terminal_decision"] == "INCONCLUSIVE_EXHAUSTED"
+    assert c3["status"] == "AUDIT_INCONCLUSIVE"
+    assert vault.get_account_balances(PUBLISHER) == {"claimable_wei": 0, "refundable_wei": 360}  # 220 + 140
+    assert vault.get_account_balances(AUDITOR) == {"claimable_wei": 0, "refundable_wei": 210}    # 130 + 80
+    assert vault.get_protocol_info()["conservation_ok"] is True

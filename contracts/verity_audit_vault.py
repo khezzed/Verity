@@ -78,6 +78,7 @@ CORPUS_CERTIFIED_SOUND = "CERTIFIED_SOUND"
 CORPUS_REJECTED_DEFECTIVE = "REJECTED_DEFECTIVE"
 CORPUS_CLOSED_UNCHALLENGED = "CLOSED_UNCHALLENGED"
 CORPUS_AUDIT_EXPIRED_REFUNDED = "AUDIT_EXPIRED_REFUNDED"
+CORPUS_AUDIT_INCONCLUSIVE = "AUDIT_INCONCLUSIVE"
 
 AUDIT_COMMITTED = "COMMITTED"
 AUDIT_ACTIVE = "ACTIVE"
@@ -85,6 +86,7 @@ AUDIT_SAMPLE_IN_FLIGHT = "SAMPLE_IN_FLIGHT"
 AUDIT_EXPIRED_UNREVEALED = "EXPIRED_UNREVEALED"
 AUDIT_SETTLED_CERTIFIED = "SETTLED_CERTIFIED"
 AUDIT_SETTLED_REJECTED = "SETTLED_REJECTED"
+AUDIT_SETTLED_INCONCLUSIVE = "SETTLED_INCONCLUSIVE"
 AUDIT_SETTLED_EXPIRED_REFUNDED = "SETTLED_EXPIRED_REFUNDED"
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -281,9 +283,7 @@ def apply_sprt_step(
     if new_llr >= profile["bound_reject"]:
         return new_llr, delta, "REJECTED_DEFECTIVE"
     if counted >= total_entries:
-        if new_llr <= 0:
-            return new_llr, delta, "CERTIFIED_TRUNCATED"
-        return new_llr, delta, "REJECTED_TRUNCATED"
+        return new_llr, delta, "INCONCLUSIVE_EXHAUSTED"
     return new_llr, delta, "CONTINUE"
 
 
@@ -837,11 +837,12 @@ class VerityAuditVault(gl.Contract):
             }
         )
 
-        # If all entries were walked (including any neutral INSUFFICIENT_EVIDENCE skips) without crossing A/B
+        # If all entries were walked (including any neutral INSUFFICIENT_EVIDENCE / exhausted retries)
+        # without crossing either statistical bound, settle as explicit INCONCLUSIVE_EXHAUSTED.
         if decision == "CONTINUE" and int(audit["next_cursor"]) >= len(audit["sample_order"]):
-            decision = "CERTIFIED_TRUNCATED" if new_llr <= 0 else "REJECTED_TRUNCATED"
+            decision = "INCONCLUSIVE_EXHAUSTED"
 
-        if decision in ("CERTIFIED_SOUND", "CERTIFIED_TRUNCATED"):
+        if decision == "CERTIFIED_SOUND":
             bond = u256(int(corpus["bond_wei"]))
             stake = u256(int(audit["stake_wei"]))
             total_payout = _safe_add_u256(bond, stake)
@@ -855,6 +856,7 @@ class VerityAuditVault(gl.Contract):
 
             corpus["status"] = CORPUS_CERTIFIED_SOUND
             corpus["bond_wei"] = 0
+            corpus["active_audit_id"] = 0
             self._save_corpus(cid, corpus)
 
             self.total_publisher_bonds = _safe_sub_u256(self.total_publisher_bonds, bond)
@@ -863,7 +865,7 @@ class VerityAuditVault(gl.Contract):
             self._assert_conservation()
             return f"SETTLED:{decision}:LLR={new_llr}"
 
-        if decision in ("REJECTED_DEFECTIVE", "REJECTED_TRUNCATED"):
+        if decision == "REJECTED_DEFECTIVE":
             bond = u256(int(corpus["bond_wei"]))
             stake = u256(int(audit["stake_wei"]))
             total_payout = _safe_add_u256(bond, stake)
@@ -877,11 +879,36 @@ class VerityAuditVault(gl.Contract):
 
             corpus["status"] = CORPUS_REJECTED_DEFECTIVE
             corpus["bond_wei"] = 0
+            corpus["active_audit_id"] = 0
             self._save_corpus(cid, corpus)
 
             self.total_publisher_bonds = _safe_sub_u256(self.total_publisher_bonds, bond)
             self.total_auditor_stakes = _safe_sub_u256(self.total_auditor_stakes, stake)
             self._credit_claimable(aud, total_payout)
+            self._assert_conservation()
+            return f"SETTLED:{decision}:LLR={new_llr}"
+
+        if decision == "INCONCLUSIVE_EXHAUSTED":
+            bond = u256(int(corpus["bond_wei"]))
+            stake = u256(int(audit["stake_wei"]))
+            pub = _to_address(corpus["publisher"])
+            aud = _to_address(audit["auditor"])
+
+            audit["status"] = AUDIT_SETTLED_INCONCLUSIVE
+            audit["stake_wei"] = 0
+            audit["terminal_decision"] = decision
+            audit["settled_at"] = now
+            self._save_audit(audit_id, audit)
+
+            corpus["status"] = CORPUS_AUDIT_INCONCLUSIVE
+            corpus["bond_wei"] = 0
+            corpus["active_audit_id"] = 0
+            self._save_corpus(cid, corpus)
+
+            self.total_publisher_bonds = _safe_sub_u256(self.total_publisher_bonds, bond)
+            self.total_auditor_stakes = _safe_sub_u256(self.total_auditor_stakes, stake)
+            self._credit_refundable(pub, bond)
+            self._credit_refundable(aud, stake)
             self._assert_conservation()
             return f"SETTLED:{decision}:LLR={new_llr}"
 
